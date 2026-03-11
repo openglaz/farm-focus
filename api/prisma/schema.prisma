@@ -1,0 +1,99 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String         @id @default(cuid())
+  email             String         @unique
+  passwordHash      String
+  createdAt         DateTime       @default(now())
+  refreshTokens     RefreshToken[]
+  plot              Plot?
+  focusSessions     FocusSession[]
+  focusSecondsTotal Int            @default(0)
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  @@index([userId])
+}
+
+model Plot {
+  id        String   @id @default(cuid())
+  width     Int      @default(10)
+  height    Int      @default(10)
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @unique
+
+  placedItems PlacedItem[]
+}
+
+model CatalogItem {
+  id                 String @id @default(cuid())
+  code               String @unique
+  name               String
+  kind               String
+  growthTotalSeconds Int?
+  stagesCount        Int    @default(1)
+
+  placedItems PlacedItem[]
+}
+
+model PlacedItem {
+  id              String   @id @default(cuid())
+  x               Int
+  y               Int
+  progressSeconds Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  plotId String
+
+  catalogItem   CatalogItem @relation(fields: [catalogItemId], references: [id], onDelete: Restrict)
+  catalogItemId String
+
+  focusSessions FocusSession[]
+
+  @@unique([plotId, x, y])
+  @@index([plotId])
+}
+
+model FocusSession {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  placedItemId String
+  placedItem   PlacedItem @relation(fields: [placedItemId], references: [id], onDelete: Cascade)
+
+  durationMinutes Int
+  startedAt       DateTime  @default(now())
+  finishedAt      DateTime?
+
+  status FocusSessionStatus @default(ACTIVE)
+
+  @@index([userId])
+  @@index([placedItemId])
+}
+
+enum FocusSessionStatus {
+  ACTIVE
+  FINISHED
+  CANCELLED
+}

@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16
+    container_name: focus_farm_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: focus_farm
+    ports:
+      - "5432:5432"
+    volumes:
+      - focus_farm_pgdata:/var/lib/postgresql/data
+
+volumes:
+  focus_farm_pgdata:

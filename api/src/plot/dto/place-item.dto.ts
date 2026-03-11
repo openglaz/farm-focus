@@ -1,0 +1,14 @@
+import { IsInt, IsString, Min } from 'class-validator';
+
+export class PlaceItemDto {
+  @IsString()
+  catalogItemCode!: string;
+
+  @IsInt()
+  @Min(0)
+  x!: number;
+
+  @IsInt()
+  @Min(0)
+  y!: number;
+}
