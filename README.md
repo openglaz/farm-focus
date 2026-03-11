@@ -13,11 +13,13 @@
 
 ## Структура проекта
 
+```text
 focus-farm
 │
 ├── api – backend (NestJS)
 ├── docker-compose.yml
 └── README.md
+```
 
 ## Основные функции API
 
@@ -33,3 +35,4 @@ focus-farm
 cd api
 npm install
 npm run start:dev
+```
