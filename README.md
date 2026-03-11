@@ -16,7 +16,7 @@
 ```text
 focus-farm
 │
-├── api – backend (NestJS)
+├── api                # backend (NestJS)
 ├── docker-compose.yml
 └── README.md
 ```
