@@ -3,117 +3,233 @@ import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class FocusService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
+  private buildTimer(session: any) {
+    const now = new Date();
 
- async start(userId: string, durationMinutes: number, placedItemId: string) {
-  const active = await this.prisma.focusSession.findFirst({
-    where: { userId, status: 'ACTIVE' },
-    select: { id: true },
-  });
+    const elapsedSeconds = Math.max(
+      0,
+      Math.floor((now.getTime() - session.startedAt.getTime()) / 1000),
+    );
 
-  if (active) {
-    throw new BadRequestException('Focus session already active');
+    const plannedSeconds = session.durationMinutes * 60;
+
+    const remainingSeconds = Math.max(0, plannedSeconds - elapsedSeconds);
+
+    const expectedFinishAt = new Date(
+      session.startedAt.getTime() + plannedSeconds * 1000,
+    );
+
+    return {
+      elapsedSeconds,
+      remainingSeconds,
+      expectedFinishAt,
+    };
   }
 
-  const placedItem = await this.prisma.placedItem.findFirst({
-    where: {
-      id: placedItemId,
-      plot: {
-        userId,
+  async me(userId: string) {
+    const session = await this.prisma.focusSession.findFirst({
+      where: { userId, status: 'ACTIVE' },
+    });
+
+    if (!session) {
+      return { status: 'IDLE' };
+    }
+
+    const timer = this.buildTimer(session);
+
+    return {
+      id: session.id,
+      status: session.status,
+      durationMinutes: session.durationMinutes,
+      startedAt: session.startedAt,
+      placedItemId: session.placedItemId,
+      ...timer,
+    };
+  }
+  async start(userId: string, durationMinutes: number, placedItemId: string) {
+    const active = await this.prisma.focusSession.findFirst({
+      where: { userId, status: 'ACTIVE' },
+      select: { id: true },
+    });
+
+    if (active) {
+      throw new BadRequestException('Focus session already active');
+    }
+
+    const placedItem = await this.prisma.placedItem.findFirst({
+      where: {
+        id: placedItemId,
+        plot: {
+          userId,
+        },
       },
-    },
-    select: { id: true },
-  });
+      select: { id: true },
+    });
 
-  if (!placedItem) {
-    throw new BadRequestException('Placed item not found or does not belong to user');
+    if (!placedItem) {
+      throw new BadRequestException('Placed item not found or does not belong to user');
+    }
+
+    const session = await this.prisma.focusSession.create({
+      data: {
+        userId,
+        durationMinutes,
+        placedItemId,
+      },
+      select: {
+        id: true,
+        durationMinutes: true,
+        startedAt: true,
+        status: true,
+        placedItemId: true,
+      },
+    });
+
+    return session;
   }
-
-  const session = await this.prisma.focusSession.create({
-    data: {
-      userId,
-      durationMinutes,
-      placedItemId,
-    },
-    select: {
-      id: true,
-      durationMinutes: true,
-      startedAt: true,
-      status: true,
-      placedItemId: true,
-    },
-  });
-
-  return session;
-}
 
   async finish(userId: string) {
     const session = await this.prisma.focusSession.findFirst({
       where: { userId, status: 'ACTIVE' },
     });
-    if (!session) throw new BadRequestException('No active focus session');
 
-    // Сколько реально прошло секунд (защита от “накрутки”)
+    if (!session) {
+      throw new BadRequestException('No active focus session');
+    }
+
     const now = new Date();
-    const elapsedSeconds = Math.floor((now.getTime() - session.startedAt.getTime()) / 1000);
+    const elapsedSeconds = Math.floor(
+      (now.getTime() - session.startedAt.getTime()) / 1000,
+    );
 
     const plannedSeconds = session.durationMinutes * 60;
-
-    // Что засчитываем:
-    // - если пользователь закончил раньше — засчитываем фактически прошедшее (но не больше плана)
-    // - если позже — засчитываем максимум план
     const creditedSeconds = Math.max(0, Math.min(elapsedSeconds, plannedSeconds));
 
-    // 1) закрываем сессию
     const finished = await this.prisma.focusSession.update({
       where: { id: session.id },
-      data: { status: 'FINISHED', finishedAt: now },
-      select: { id: true, durationMinutes: true, startedAt: true, finishedAt: true, status: true },
+      data: {
+        status: 'FINISHED',
+        finishedAt: now,
+      },
     });
 
-    // 2) начисляем “время фокуса” пользователю
     await this.prisma.user.update({
       where: { id: userId },
-      data: { focusSecondsTotal: { increment: creditedSeconds } },
+      data: {
+        focusSecondsTotal: {
+          increment: creditedSeconds,
+        },
+      },
     });
 
-    return { session: finished, creditedSeconds };
+    const updatedPlacedItem = await this.prisma.placedItem.update({
+      where: { id: session.placedItemId },
+      data: {
+        progressSeconds: {
+          increment: creditedSeconds,
+        },
+      },
+      select: {
+        id: true,
+        progressSeconds: true,
+      },
+    });
+
+    return {
+      session: finished,
+      creditedSeconds,
+      placedItem: updatedPlacedItem,
+    };
+  }
+
+  async history(userId: string) {
+    return this.prisma.focusSession.findMany({
+      where: { userId },
+      select: {
+        id: true,
+        durationMinutes: true,
+        startedAt: true,
+        finishedAt: true,
+        status: true,
+        placedItemId: true,
+        placedItem: {
+          select: {
+            id: true,
+            x: true,
+            y: true,
+            catalogItem: {
+              select: {
+                code: true,
+                name: true,
+                kind: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: {
+        startedAt: 'desc',
+      },
+    });
+  }
+
+  async cancel(userId: string) {
+    const session = await this.prisma.focusSession.findFirst({
+      where: {
+        userId,
+        status: 'ACTIVE',
+      },
+      select: {
+        id: true,
+        durationMinutes: true,
+        startedAt: true,
+        placedItemId: true,
+        status: true,
+      },
+    });
+
+    if (!session) {
+      throw new BadRequestException('No active focus session');
+    }
+
+    const cancelled = await this.prisma.focusSession.update({
+      where: { id: session.id },
+      data: {
+        status: 'CANCELLED',
+        finishedAt: new Date(),
+      },
+      select: {
+        id: true,
+        durationMinutes: true,
+        startedAt: true,
+        finishedAt: true,
+        placedItemId: true,
+        status: true,
+      },
+    });
+
+    return {
+      cancelled: true,
+      session: cancelled,
+    };
   }
 
   async stats(userId: string) {
-  const user = await this.prisma.user.findUnique({
-    where: { id: userId },
-    select: { focusSecondsTotal: true },
-  });
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { focusSecondsTotal: true },
+    });
 
-  if (!user) {
-    throw new BadRequestException('User not found');
+    if (!user) {
+      throw new BadRequestException('User not found');
+    }
+
+    return {
+      totalFocusSeconds: user.focusSecondsTotal,
+      totalFocusMinutes: Math.floor(user.focusSecondsTotal / 60),
+    };
   }
 
-  return {
-    totalFocusSeconds: user.focusSecondsTotal,
-    totalFocusMinutes: Math.floor(user.focusSecondsTotal / 60),
-  };
-}
 
-async me(userId: string) {
-  const session = await this.prisma.focusSession.findFirst({
-    where: {
-      userId,
-      status: 'ACTIVE',
-    },
-    select: {
-      id: true,
-      startedAt: true,
-      durationMinutes: true,
-      status: true,
-    },
-  });
-
-  if (!session) {
-    return { status: 'IDLE' };
-  }
-
-  return session;
-}
 }
